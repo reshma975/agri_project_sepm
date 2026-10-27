@@ -3,6 +3,8 @@ import {
   registerUser,
   loginUser,
   switchRole,
+  sendForgotPasswordOtp,
+  verifyForgotPasswordOtp,
   resetPassword,
   getMe,
   updateProfile,
@@ -17,6 +19,8 @@ const router = express.Router();
 router.post('/register', registerUser);
 router.post('/login', loginUser);
 router.post('/switch-role', requireAuth, switchRole);
+router.post('/forgot-password/send-otp', sendForgotPasswordOtp);
+router.post('/forgot-password/verify-otp', verifyForgotPasswordOtp);
 router.post('/reset-password', resetPassword);
 router.post('/check-identity', checkIdentity);
 router.post('/add-role', optionalAuth, addRoleToAccount);

@@ -26,9 +26,12 @@
 
   input.text-white,
   input[class*="text-white"],
+  input.otp-input,
+  input[class*="otp-input"],
   textarea.text-white,
   textarea[class*="text-white"] {
     color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
   }
 
   input::placeholder,

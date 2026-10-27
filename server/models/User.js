@@ -17,10 +17,9 @@ const userSchema = new mongoose.Schema(
     },
     email: {
       type: String,
-      sparse: true,
+      required: [true, 'Email address is required'],
       trim: true,
       lowercase: true,
-      default: undefined,
     },
     phone: {
       type: String,

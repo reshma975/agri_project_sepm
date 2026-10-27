@@ -167,6 +167,11 @@ export default function RegisterPage() {
       return setError('Please enter a valid 10-digit mobile phone number (e.g. 9876543210). Only 10 digits allowed.');
     }
 
+    const cleanEmail = (formData.email || '').trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return setError('Please enter a valid email address (e.g. name@example.com). Email is required for all accounts.');
+    }
+
     if (formData.password !== formData.confirmPassword) {
       return setError('Passwords do not match');
     }
@@ -642,7 +647,7 @@ export default function RegisterPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1">
-                      Email Address {role !== 'FARMER' && '*'}
+                      Email Address *
                     </label>
                     <div className="relative">
                       <Mail className="w-4 h-4 text-teal-400/70 absolute left-3.5 top-3" />
@@ -653,7 +658,7 @@ export default function RegisterPage() {
                         onChange={handleChange}
                         onBlur={(e) => handleCheckIdentityBlur(e.target.value)}
                         placeholder="name@example.com"
-                        required={role !== 'FARMER'}
+                        required
                         className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-[#030b0e] border border-teal-900/60 text-white placeholder-slate-500 rounded-2xl focus:border-teal-400 outline-none transition-all"
                       />
                     </div>

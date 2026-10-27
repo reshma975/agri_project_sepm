@@ -1,10 +1,13 @@
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { User } from '../models/User.js';
 import { FarmerProfile } from '../models/FarmerProfile.js';
 import { OfficerProfile } from '../models/OfficerProfile.js';
 import { ShopkeeperProfile } from '../models/ShopkeeperProfile.js';
+import { OtpToken } from '../models/OtpToken.js';
 import { generateToken } from '../middleware/authMiddleware.js';
 import { validatePasswordSecurity } from '../utils/passwordValidator.js';
+import { sendOtpEmail, maskEmail } from '../services/emailService.js';
 
 // Helper to normalize phone numbers (digits only, max 10 digits)
 const normalizePhone = (phone) => {
@@ -42,9 +45,12 @@ export const registerUser = async (req, res) => {
       });
     }
 
-    // For non-farmers (e.g. Shopkeeper/Officer), email is mandatory. For farmers, it is optional.
-    if (role !== 'FARMER' && !cleanEmail) {
-      return res.status(400).json({ success: false, message: 'Email address is required for business/officer accounts' });
+    // Email is mandatory for all accounts (Farmers, Shopkeepers, and Officers)
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide a valid email address (e.g. name@example.com). Email is required for all accounts.'
+      });
     }
 
     // Enforce Password Security Rules
@@ -618,15 +624,237 @@ export const changePassword = async (req, res) => {
   }
 };
 
-// @desc    Reset password using username, phone, or email
+// @desc    Send OTP to registered email for forgot password via Nodemailer
+// @route   POST /api/auth/forgot-password/send-otp
+// @access  Public
+// Helper to locate user by username, phone, or email
+const findUserByIdentifier = async (rawInput) => {
+  if (!rawInput) return null;
+  const clean = rawInput.trim();
+  const cleanLower = clean.toLowerCase();
+  const phoneDigits = clean.replace(/\D/g, '');
+  const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  const conditions = [
+    { username: clean },
+    { username: cleanLower },
+    { email: cleanLower },
+    { email: { $regex: new RegExp(`^${escaped}$`, 'i') } },
+    { phone: clean },
+    { phone: `+91${clean}` },
+    { phone: `+${clean}` },
+  ];
+
+  if (phoneDigits.length >= 10) {
+    const last10 = phoneDigits.slice(-10);
+    conditions.push(
+      { phone: last10 },
+      { phone: `+91${last10}` },
+      { phone: `91${last10}` }
+    );
+  }
+
+  return await User.findOne({ $or: conditions });
+};
+
+// @desc    Send OTP directly to user's registered email via Nodemailer
+// @route   POST /api/auth/forgot-password/send-otp
+// @access  Public
+export const sendForgotPasswordOtp = async (req, res) => {
+  try {
+    const { email, identifier, role } = req.body;
+    const targetInput = (identifier || email || '').trim();
+
+    if (!targetInput) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide your registered username, mobile phone, or email address.',
+      });
+    }
+
+    const user = await findUserByIdentifier(targetInput);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'No registered user found with these account details. Please verify and try again.',
+      });
+    }
+
+    // Role verification
+    const userRoles = user.roles && user.roles.length > 0 ? user.roles : [user.role || 'FARMER'];
+    const targetRole = role || userRoles[0];
+    if (role && !userRoles.includes(role)) {
+      return res.status(403).json({
+        success: false,
+        message: `Account found, but it is not registered for the ${role} role.`,
+      });
+    }
+
+    // Fetch registered email directly from user's registration record
+    const targetEmail = user.email ? user.email.toLowerCase().trim() : null;
+
+    if (!targetEmail) {
+      return res.status(400).json({
+        success: false,
+        message: 'No registered email address found on file for this user account. Please contact support.',
+      });
+    }
+
+    // Generate secure 6-digit numeric OTP code
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+
+    // Clear previous pending OTPs for this user and role
+    await OtpToken.deleteMany({ userId: user._id, role: targetRole });
+
+    // Store new OTP record with 10 min expiry
+    await OtpToken.create({
+      userId: user._id,
+      identifier: targetEmail,
+      email: targetEmail,
+      phone: user.phone || '',
+      role: targetRole,
+      otp: otp,
+      verified: false,
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+    });
+
+    // Send Email via Nodemailer to registered email
+    const emailResult = await sendOtpEmail({
+      toEmail: targetEmail,
+      otp,
+      userName: user.name,
+      role: targetRole,
+    });
+
+    const maskedEmail = maskEmail(targetEmail);
+
+    if (!emailResult.success || !emailResult.deliveredViaEmail) {
+      // Clean up token so invalid/undelivered OTP is not stored
+      await OtpToken.deleteMany({ userId: user._id, role: targetRole });
+      return res.status(404).json({
+        success: false,
+        message: emailResult.bounced
+          ? `The registered email address (${maskedEmail}) does not exist or is unable to receive mail. Please check your account details.`
+          : `Failed to deliver OTP to registered email (${maskedEmail}). Please check that the email exists or contact support.`,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `OTP has been successfully sent to your registered email ${maskedEmail}.`,
+      maskedEmail,
+      email: targetEmail,
+      identifier: targetInput,
+      deliveredViaEmail: true,
+    });
+  } catch (error) {
+    console.error('Error in sendForgotPasswordOtp:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Verify OTP for forgot password
+// @route   POST /api/auth/forgot-password/verify-otp
+// @access  Public
+export const verifyForgotPasswordOtp = async (req, res) => {
+  try {
+    const { email, identifier, role, otp } = req.body;
+    const targetInput = (identifier || email || '').trim();
+
+    if (!targetInput || !otp) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide both your account identifier and the 6-digit OTP code.',
+      });
+    }
+
+    const cleanOtp = otp.toString().trim();
+    const user = await findUserByIdentifier(targetInput);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User account not found.' });
+    }
+
+    const targetRole = role || user.role || 'FARMER';
+    const otpRecord = await OtpToken.findOne({
+      userId: user._id,
+      role: targetRole,
+    }).sort({ createdAt: -1 });
+
+    if (!otpRecord) {
+      return res.status(400).json({
+        success: false,
+        message: 'No active OTP request found. Please click "Get OTP" to receive a verification code.',
+      });
+    }
+
+    if (new Date() > otpRecord.expiresAt) {
+      await OtpToken.deleteOne({ _id: otpRecord._id });
+      return res.status(400).json({
+        success: false,
+        expired: true,
+        message: 'This OTP has expired. Please request a new OTP.',
+      });
+    }
+
+    if (otpRecord.attempts >= 5) {
+      await OtpToken.deleteOne({ _id: otpRecord._id });
+      return res.status(400).json({
+        success: false,
+        attemptsExhausted: true,
+        remainingAttempts: 0,
+        message: 'Too many incorrect attempts. Please request a new OTP.',
+      });
+    }
+
+    if (otpRecord.otp !== cleanOtp) {
+      otpRecord.attempts += 1;
+      await otpRecord.save();
+      const remainingAttempts = 5 - otpRecord.attempts;
+
+      if (remainingAttempts <= 0) {
+        await OtpToken.deleteOne({ _id: otpRecord._id });
+        return res.status(400).json({
+          success: false,
+          attemptsExhausted: true,
+          remainingAttempts: 0,
+          message: 'Too many incorrect attempts. Please request a new OTP.',
+        });
+      }
+
+      return res.status(400).json({
+        success: false,
+        remainingAttempts,
+        message: `Incorrect OTP entered. Please check the code sent to your registered email (${remainingAttempts} attempts remaining).`,
+      });
+    }
+
+    // OTP matched! Generate one-time reset token
+    const resetToken = crypto.randomBytes(32).toString('hex');
+    otpRecord.verified = true;
+    otpRecord.resetToken = resetToken;
+    await otpRecord.save();
+
+    return res.status(200).json({
+      success: true,
+      message: 'OTP verified successfully! You can now set your new password.',
+      resetToken,
+    });
+  } catch (error) {
+    console.error('Error in verifyForgotPasswordOtp:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Reset password using verified OTP / resetToken
 // @route   POST /api/auth/reset-password
 // @access  Public
 export const resetPassword = async (req, res) => {
   try {
-    const { identifier, newPassword, role } = req.body;
+    const { identifier, email, newPassword, role, resetToken, otp } = req.body;
+    const targetInput = (identifier || email || '').trim();
 
-    if (!identifier || !newPassword) {
-      return res.status(400).json({ success: false, message: 'Please provide your registered identifier and new password' });
+    if (!targetInput || !newPassword) {
+      return res.status(400).json({ success: false, message: 'Please provide your account details and new password' });
     }
 
     // Enforce Password Security Rules
@@ -639,24 +867,14 @@ export const resetPassword = async (req, res) => {
       });
     }
 
-    const cleanId = identifier.trim();
-    const cleanPhone = normalizePhone(cleanId);
-    const queryConditions = [
-      { email: cleanId.toLowerCase() },
-      { username: cleanId.toLowerCase() },
-      { phone: cleanId }
-    ];
-    if (cleanPhone) {
-      queryConditions.push({ phone: cleanPhone });
-    }
-
-    const user = await User.findOne({ $or: queryConditions });
+    const user = await findUserByIdentifier(targetInput);
     if (!user) {
       return res.status(404).json({ success: false, message: 'No registered user found with these details.' });
     }
 
     // If role specified, ensure user has that role
     const userRoles = user.roles && user.roles.length > 0 ? user.roles : [user.role || 'FARMER'];
+    const targetRole = role || userRoles[0];
     if (role && !userRoles.includes(role)) {
       return res.status(403).json({
         success: false,
@@ -664,9 +882,33 @@ export const resetPassword = async (req, res) => {
       });
     }
 
+    // Require verified OTP session
+    const otpVerificationQuery = {
+      userId: user._id,
+      role: targetRole,
+      verified: true,
+    };
+
+    if (resetToken) {
+      otpVerificationQuery.resetToken = resetToken;
+    } else if (otp) {
+      otpVerificationQuery.otp = otp.toString().trim();
+    }
+
+    const verifiedRecord = await OtpToken.findOne(otpVerificationQuery);
+    if (!verifiedRecord) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email OTP verification is required before resetting your password. Please verify the OTP first.'
+      });
+    }
+
     const salt = await bcrypt.genSalt(10);
     user.passwordHash = await bcrypt.hash(newPassword, salt);
     await user.save();
+
+    // Consume and clean up OTP token so it cannot be reused
+    await OtpToken.deleteMany({ userId: user._id });
 
     return res.status(200).json({
       success: true,
@@ -676,6 +918,7 @@ export const resetPassword = async (req, res) => {
     return res.status(500).json({ success: false, message: error.message });
   }
 };
+
 
 // @desc    Check if an account exists with identifier (username, phone, or email)
 // @route   POST /api/auth/check-identity
