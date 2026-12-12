@@ -36,6 +36,17 @@ export default function RegisterPage() {
   // Check if existing user info was passed from Login page role mismatch or is logged in
   const activeExistingUser = location.state?.existingUser || loggedInUser;
   const [existingUser, setExistingUser] = useState(activeExistingUser || null);
+  const hasAuthSession = Boolean(
+    loggedInUser ||
+    location.state?.token ||
+    (() => {
+      try {
+        return localStorage.getItem('farmsetu_token');
+      } catch {
+        return null;
+      }
+    })()
+  );
 
   const [formData, setFormData] = useState({
     name: activeExistingUser?.name || '',
@@ -123,12 +134,15 @@ export default function RegisterPage() {
     // FLOW A: EXISTING USER REGISTERING FOR A SECOND ROLE (e.g. Farmer -> Shopkeeper)
     // =========================================================================
     if (existingUser) {
+      if (!hasAuthSession && !formData.password) {
+        return setError('Please enter your existing account password to verify and add this role.');
+      }
       setLoading(true);
 
       const payload = {
         role,
         identifier: existingUser.username || existingUser.phone || formData.identifier,
-        password: formData.password || undefined, // Uses existing account session
+        password: formData.password || undefined, // Uses existing account session if logged in
         businessName: formData.businessName,
         village: formData.village,
         mandal: formData.mandal,
@@ -596,6 +610,33 @@ export default function RegisterPage() {
                       </div>
                     </div>
                   </>
+                )}
+
+                {!hasAuthSession && (
+                  <div>
+                    <label className="block text-xs font-bold text-amber-300 uppercase tracking-wider mb-1">
+                      Account Password (to verify @{existingUser.username || formData.username}) *
+                    </label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-teal-400/70 absolute left-3.5 top-3" />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        name="password"
+                        value={formData.password}
+                        onChange={handleChange}
+                        placeholder="Enter your existing account password"
+                        required
+                        className="w-full pl-10 pr-10 py-2.5 text-sm bg-[#030b0e] border border-amber-500/40 text-white placeholder-slate-500 rounded-2xl focus:border-teal-400 outline-none transition-all"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-3 top-3 text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
                 )}
 
                 <button

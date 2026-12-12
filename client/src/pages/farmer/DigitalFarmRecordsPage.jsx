@@ -957,7 +957,14 @@ export default function DigitalFarmRecordsPage() {
         onClose={() => setModalOpen(false)}
         crop={selectedCrop}
         onCropUpdated={handleCropUpdated}
-        deadlineExpired={isDeadlinePassed}
+        deadlineExpired={(() => {
+          const cropMandal = (selectedCrop?.mandal || selectedCrop?.landId?.mandal || '').trim().toLowerCase();
+          if (cropMandal && mandalDeadlines.length > 0) {
+            const match = mandalDeadlines.find((md) => (md.mandal || '').trim().toLowerCase() === cropMandal);
+            if (match) return Boolean(match.isDeadlinePassed);
+          }
+          return isDeadlinePassed;
+        })()}
       />
 
       {/* Add New Land Parcel Modal */}

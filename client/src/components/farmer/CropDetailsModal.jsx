@@ -120,8 +120,9 @@ export default function CropDetailsModal({ isOpen, onClose, crop, onCropUpdated,
   const isVerified = displayCrop.status === 'VERIFIED';
   const isRejected = displayCrop.status === 'REJECTED';
 
-  // Farm records are editable by the farmer in farm records view
-  const canEdit = !readOnly;
+  // Rejected crops are permanently locked; submitted/returned crops lock once mandal deadline passes
+  const isLockedByDeadline = deadlineExpired && (isPending || isReturned);
+  const canEdit = !readOnly && !isRejected && !isLockedByDeadline;
 
   // Handle direct submission (from Draft or Returned) or saving edits
   const handleSaveOrSubmit = async (shouldSubmit = false) => {
@@ -129,31 +130,37 @@ export default function CropDetailsModal({ isOpen, onClose, crop, onCropUpdated,
     setErrorMessage('');
     setMessage('');
 
-    if (shouldSubmit && deadlineExpired) {
+    if (deadlineExpired && (shouldSubmit || isPending || isReturned)) {
       setLoading(false);
-      return setErrorMessage('The crop registration deadline has passed. Submissions or resubmissions cannot be accepted after the deadline.');
+      return setErrorMessage('The crop registration deadline has passed. Editing and resubmissions are closed after the deadline.');
     }
 
     try {
-      const payload = {
-        cropName: formData.cropName.trim() || displayCrop.cropName,
-        cropCategory: formData.cropCategory,
-        cultivatedArea: parseFloat(formData.cultivatedArea) || displayCrop.cultivatedArea,
-        season: formData.season,
-        year: parseInt(formData.year, 10) || displayCrop.year,
-        sowingDate: formData.sowingDate ? new Date(formData.sowingDate) : displayCrop.sowingDate,
-        harvestDate: formData.harvestDate ? new Date(formData.harvestDate) : null,
-        irrigationType: formData.irrigationType,
-        fertilizersUsed: formData.fertilizersUsed,
-        pesticidesUsed: formData.pesticidesUsed,
-        expectedHarvest: formData.expectedHarvest,
-        actualHarvest: formData.actualHarvest,
-        priceSold: formData.priceSold,
-        submit: shouldSubmit,
-        resubmit: shouldSubmit && isReturned,
-        submitComment: formData.comment || (isDraft ? 'Draft submitted digitally by farmer for verification' : undefined),
-        resubmitComment: formData.comment || (isReturned ? 'Corrected details and resubmitted by farmer' : undefined)
-      };
+      const payload = isVerified
+        ? {
+            harvestDate: formData.harvestDate ? new Date(formData.harvestDate) : null,
+            actualHarvest: formData.actualHarvest,
+            priceSold: formData.priceSold,
+          }
+        : {
+            cropName: formData.cropName.trim() || displayCrop.cropName,
+            cropCategory: formData.cropCategory,
+            cultivatedArea: parseFloat(formData.cultivatedArea) || displayCrop.cultivatedArea,
+            season: formData.season,
+            year: parseInt(formData.year, 10) || displayCrop.year,
+            sowingDate: formData.sowingDate ? new Date(formData.sowingDate) : displayCrop.sowingDate,
+            harvestDate: formData.harvestDate ? new Date(formData.harvestDate) : null,
+            irrigationType: formData.irrigationType,
+            fertilizersUsed: formData.fertilizersUsed,
+            pesticidesUsed: formData.pesticidesUsed,
+            expectedHarvest: formData.expectedHarvest,
+            actualHarvest: formData.actualHarvest,
+            priceSold: formData.priceSold,
+            submit: shouldSubmit,
+            resubmit: shouldSubmit && isReturned,
+            submitComment: formData.comment || (isDraft ? 'Draft submitted digitally by farmer for verification' : undefined),
+            resubmitComment: formData.comment || (isReturned ? 'Corrected details and resubmitted by farmer' : undefined)
+          };
 
       const res = await apiClient.put(`/farmers/crops/${displayCrop._id}`, payload);
 
@@ -330,7 +337,9 @@ export default function CropDetailsModal({ isOpen, onClose, crop, onCropUpdated,
               )}
 
               <p className="text-[11px] text-slate-300">
-                {readOnly
+                {isLockedByDeadline
+                  ? '⏰ The mandal registration deadline has passed. Editing and resubmission are now closed.'
+                  : readOnly
                   ? 'To update or correct crop information, simply go to your Farm Records page.'
                   : 'Please click "Edit Crop Details" below to update requested information. Once saved, submit your complete registration for verification from the Registration page.'}
               </p>
@@ -519,7 +528,9 @@ export default function CropDetailsModal({ isOpen, onClose, crop, onCropUpdated,
             <div className="flex items-center justify-between pb-3 border-b border-slate-700">
               <h4 className="text-xs font-extrabold uppercase tracking-wider text-teal-300 flex items-center gap-1.5">
                 <Edit3 className="w-4 h-4 text-teal-400" />
-                {isDraft
+                {isVerified
+                  ? 'Update Post-Harvest Outcome Details'
+                  : isDraft
                   ? 'Edit Draft Details'
                   : 'Edit Crop Entry Details'}
               </h4>
@@ -532,6 +543,15 @@ export default function CropDetailsModal({ isOpen, onClose, crop, onCropUpdated,
               </button>
             </div>
 
+            {isVerified && (
+              <div className="p-3 rounded-xl bg-emerald-950/50 border border-emerald-500/30 text-[11px] text-emerald-200 flex items-start gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
+                <span>
+                  Verified registration details are locked and cannot be altered. You can only update post-harvest outcome fields (<strong>Harvest Date</strong>, <strong>Final Harvest</strong>, and <strong>Price Sold</strong>).
+                </span>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               {/* Crop Name */}
               <div>
@@ -540,9 +560,10 @@ export default function CropDetailsModal({ isOpen, onClose, crop, onCropUpdated,
                   type="text"
                   value={formData.cropName}
                   onChange={(e) => setFormData({ ...formData, cropName: e.target.value })}
+                  disabled={isVerified}
                   required
                   placeholder="e.g. Guava, Chilli, Paddy (BPT 5204)"
-                  className="w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400 font-semibold"
+                  className={`w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400 font-semibold ${isVerified ? 'opacity-50 cursor-not-allowed' : ''}`}
                 />
               </div>
 
@@ -552,7 +573,8 @@ export default function CropDetailsModal({ isOpen, onClose, crop, onCropUpdated,
                 <select
                   value={formData.cropCategory}
                   onChange={(e) => setFormData({ ...formData, cropCategory: e.target.value })}
-                  className="w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400 cursor-pointer"
+                  disabled={isVerified}
+                  className={`w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400 ${isVerified ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
                 >
                   <option value="Cereals">Cereals (Paddy, Wheat, Maize)</option>
                   <option value="Pulses">Pulses (Red Gram, Black Gram)</option>
@@ -574,9 +596,10 @@ export default function CropDetailsModal({ isOpen, onClose, crop, onCropUpdated,
                   min="0.1"
                   value={formData.cultivatedArea}
                   onChange={(e) => setFormData({ ...formData, cultivatedArea: e.target.value })}
+                  disabled={isVerified}
                   required
                   placeholder="e.g. 2.0"
-                  className="w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400 font-semibold"
+                  className={`w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400 font-semibold ${isVerified ? 'opacity-50 cursor-not-allowed' : ''}`}
                 />
               </div>
 
@@ -587,7 +610,8 @@ export default function CropDetailsModal({ isOpen, onClose, crop, onCropUpdated,
                   <select
                     value={formData.season}
                     onChange={(e) => setFormData({ ...formData, season: e.target.value })}
-                    className="w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400 cursor-pointer"
+                    disabled={isVerified}
+                    className={`w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400 ${isVerified ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
                   >
                     <option value="Kharif">Kharif</option>
                     <option value="Rabi">Rabi</option>
@@ -601,7 +625,8 @@ export default function CropDetailsModal({ isOpen, onClose, crop, onCropUpdated,
                     type="number"
                     value={formData.year}
                     onChange={(e) => setFormData({ ...formData, year: e.target.value })}
-                    className="w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400"
+                    disabled={isVerified}
+                    className={`w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400 ${isVerified ? 'opacity-50 cursor-not-allowed' : ''}`}
                   />
                 </div>
               </div>
@@ -613,18 +638,19 @@ export default function CropDetailsModal({ isOpen, onClose, crop, onCropUpdated,
                   type="date"
                   value={formData.sowingDate}
                   onChange={(e) => setFormData({ ...formData, sowingDate: e.target.value })}
-                  className="w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400"
+                  disabled={isVerified}
+                  className={`w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400 ${isVerified ? 'opacity-50 cursor-not-allowed' : ''}`}
                 />
               </div>
 
               {/* Harvest Date */}
               <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">Harvest / End Date</label>
+                <label className="block text-xs font-bold text-teal-300 mb-1">Harvest / End Date</label>
                 <input
                   type="date"
                   value={formData.harvestDate}
                   onChange={(e) => setFormData({ ...formData, harvestDate: e.target.value })}
-                  className="w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400"
+                  className="w-full px-3 py-2 text-xs bg-[#06151a] border border-teal-500/40 text-white rounded-xl outline-none focus:border-teal-400"
                 />
               </div>
 
@@ -635,8 +661,9 @@ export default function CropDetailsModal({ isOpen, onClose, crop, onCropUpdated,
                   type="text"
                   value={formData.fertilizersUsed}
                   onChange={(e) => setFormData({ ...formData, fertilizersUsed: e.target.value })}
+                  disabled={isVerified}
                   placeholder="e.g. Urea (2 Bags), DAP (1 Bag)"
-                  className="w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400"
+                  className={`w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400 ${isVerified ? 'opacity-50 cursor-not-allowed' : ''}`}
                 />
               </div>
 
@@ -647,8 +674,33 @@ export default function CropDetailsModal({ isOpen, onClose, crop, onCropUpdated,
                   type="text"
                   value={formData.pesticidesUsed}
                   onChange={(e) => setFormData({ ...formData, pesticidesUsed: e.target.value })}
+                  disabled={isVerified}
                   placeholder="e.g. Organic Neem Oil, Chlorpyrifos"
-                  className="w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400"
+                  className={`w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400 ${isVerified ? 'opacity-50 cursor-not-allowed' : ''}`}
+                />
+              </div>
+
+              {/* Actual Harvest (Post-Harvest) */}
+              <div>
+                <label className="block text-xs font-bold text-teal-300 mb-1">Final Harvest Output</label>
+                <input
+                  type="text"
+                  value={formData.actualHarvest}
+                  onChange={(e) => setFormData({ ...formData, actualHarvest: e.target.value })}
+                  placeholder="e.g. 42 Quintals"
+                  className="w-full px-3 py-2 text-xs bg-[#06151a] border border-teal-500/40 text-white rounded-xl outline-none focus:border-teal-400"
+                />
+              </div>
+
+              {/* Price Sold (Post-Harvest) */}
+              <div>
+                <label className="block text-xs font-bold text-teal-300 mb-1">Price Sold</label>
+                <input
+                  type="text"
+                  value={formData.priceSold}
+                  onChange={(e) => setFormData({ ...formData, priceSold: e.target.value })}
+                  placeholder="e.g. ₹2,200 / Quintal"
+                  className="w-full px-3 py-2 text-xs bg-[#06151a] border border-teal-500/40 text-white rounded-xl outline-none focus:border-teal-400"
                 />
               </div>
             </div>
@@ -660,24 +712,27 @@ export default function CropDetailsModal({ isOpen, onClose, crop, onCropUpdated,
                 type="text"
                 value={formData.expectedHarvest}
                 onChange={(e) => setFormData({ ...formData, expectedHarvest: e.target.value })}
+                disabled={isVerified}
                 placeholder="e.g. 35 Quintals"
-                className="w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400"
+                className={`w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400 ${isVerified ? 'opacity-50 cursor-not-allowed' : ''}`}
               />
             </div>
 
             {/* Correction Note for Officer */}
-            <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1">
-                Correction Notes / Remarks (Optional)
-              </label>
-              <input
-                type="text"
-                value={formData.comment}
-                onChange={(e) => setFormData({ ...formData, comment: e.target.value })}
-                placeholder="e.g. Updated cultivated area per patta survey details"
-                className="w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400"
-              />
-            </div>
+            {!isVerified && (
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">
+                  Correction Notes / Remarks (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={formData.comment}
+                  onChange={(e) => setFormData({ ...formData, comment: e.target.value })}
+                  placeholder="e.g. Updated cultivated area per patta survey details"
+                  className="w-full px-3 py-2 text-xs bg-[#06151a] border border-slate-700 text-white rounded-xl outline-none focus:border-teal-400"
+                />
+              </div>
+            )}
 
             {/* Edit Mode Action Buttons */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pt-3 border-t border-slate-700">
@@ -716,12 +771,16 @@ export default function CropDetailsModal({ isOpen, onClose, crop, onCropUpdated,
                 className="px-3.5 py-1.5 bg-[#06151a] hover:bg-[#0c242c] text-teal-300 hover:text-white text-xs font-bold rounded-xl border border-teal-500/40 shadow-xs transition-all flex items-center gap-1.5 cursor-pointer hover:border-teal-400"
               >
                 <Edit3 className="w-3.5 h-3.5 text-teal-400" />
-                <span>Edit Crop Details</span>
+                <span>{isVerified ? 'Update Post-Harvest Details' : 'Edit Crop Details'}</span>
               </button>
             )}
             {!canEdit && (
               <span className="text-xs text-slate-400 italic">
-                {isVerified
+                {isRejected
+                  ? '❌ Rejected applications cannot be edited.'
+                  : isLockedByDeadline
+                  ? '⏰ Mandal registration deadline has passed. Editing and resubmission are closed.'
+                  : isVerified
                   ? '✅ Verified & certified official record (read-only).'
                   : isPending
                   ? '🔒 Application is under review with Agriculture Officer (read-only).'

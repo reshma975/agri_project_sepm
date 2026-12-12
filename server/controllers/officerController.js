@@ -738,6 +738,19 @@ export const rejectLandParcel = async (req, res) => {
       });
     }
 
+    // Close any OPEN or RESUBMITTED verification issues on this parcel or its crops
+    const cropIds = crops.map((c) => c._id);
+    await VerificationIssue.updateMany(
+      {
+        $or: [
+          { landId: land._id },
+          ...(cropIds.length > 0 ? [{ cropId: { $in: cropIds } }] : [])
+        ],
+        status: { $ne: 'RESOLVED' }
+      },
+      { $set: { status: 'RESOLVED', resolvedAt: new Date() } }
+    );
+
     await CropRegistrationHistory.create({
       landId: land._id,
       officerId: officer ? officer._id : null,

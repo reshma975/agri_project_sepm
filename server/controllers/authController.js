@@ -84,8 +84,8 @@ export const registerUser = async (req, res) => {
     if (
       existingByUsername &&
       ((existingByEmail && existingByUsername._id.toString() !== existingByEmail._id.toString()) ||
-       (existingByPhone && existingByUsername._id.toString() !== existingByPhone._id.toString()) ||
-       (!existingByEmail && !existingByPhone))
+        (existingByPhone && existingByUsername._id.toString() !== existingByPhone._id.toString()) ||
+        (!existingByEmail && !existingByPhone))
     ) {
       return res.status(400).json({
         success: false,
@@ -731,11 +731,25 @@ export const sendForgotPasswordOtp = async (req, res) => {
     if (!emailResult.success || !emailResult.deliveredViaEmail) {
       // Clean up token so invalid/undelivered OTP is not stored
       await OtpToken.deleteMany({ userId: user._id, role: targetRole });
-      return res.status(404).json({
+
+      if (emailResult.authError) {
+        return res.status(502).json({
+          success: false,
+          message:
+            'Email service authentication failed: Gmail rejected EMAIL_USER / EMAIL_PASS in server/.env (535 BadCredentials). Please generate a new Google App Password and update server/.env.',
+        });
+      }
+
+      if (emailResult.bounced) {
+        return res.status(404).json({
+          success: false,
+          message: `The registered email address (${maskedEmail}) does not exist or is unable to receive mail. Please check your account details.`,
+        });
+      }
+
+      return res.status(502).json({
         success: false,
-        message: emailResult.bounced
-          ? `The registered email address (${maskedEmail}) does not exist or is unable to receive mail. Please check your account details.`
-          : `Failed to deliver OTP to registered email (${maskedEmail}). Please check that the email exists or contact support.`,
+        message: `Failed to deliver OTP to registered email (${maskedEmail}). ${emailResult.error || 'Please try again later or contact support.'}`,
       });
     }
 

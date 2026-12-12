@@ -29,4 +29,3 @@ router.put('/profile', requireAuth, updateProfile);
 router.put('/change-password', requireAuth, changePassword);
 
 export default router;
-

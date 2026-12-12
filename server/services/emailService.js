@@ -255,9 +255,11 @@ export const sendOtpEmail = async ({ toEmail, otp, userName = 'Farmer', role = '
     };
   } catch (err) {
     console.error('❌ [Nodemailer] Error sending email OTP:', err.message);
+    const isAuthError = err.code === 'EAUTH' || err.responseCode === 535;
     return {
       success: false,
       deliveredViaEmail: false,
+      authError: isAuthError,
       error: err.message,
       otp,
       email: toEmail,

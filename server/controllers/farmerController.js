@@ -201,7 +201,7 @@ export const getFarmerDeadline = async (req, res) => {
     const lands = profile ? await Land.find(farmerIdMatch) : [];
 
     const deadlineCheck = await checkMandalDeadline(farmerMandal);
-    const mandalDeadlines = await getFarmerMandalDeadlines(profile, lands);
+    const mandalDeadlines = await getFarmerMandalDeadlines(profile, lands);//all distinct mandal deadlines that belongs to farmer lands
 
     return res.status(200).json({
       success: true,
@@ -315,6 +315,9 @@ export const createLand = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Survey number is required' });
     }
 
+    const targetSeason = season || 'Kharif';
+    const targetYear = Number(req.body.year) || new Date().getFullYear();
+
     // Check if land parcel survey number already exists for this farmer
     const existingLand = await Land.findOne({ farmerId: profile._id, surveyNumber: targetSurvey });
     if (existingLand) {
@@ -325,9 +328,11 @@ export const createLand = async (req, res) => {
         });
       }
 
-      // Check if this exact crop is already registered on this land parcel
+      // Check if this exact crop is already registered on this land parcel for the same season & year
       const duplicateCrop = await CropRegistration.findOne({
         farmerId: profile._id,
+        season: targetSeason,
+        year: targetYear,
         $or: [
           { landId: existingLand._id, cropName: { $regex: new RegExp(`^${currentCrop.trim()}$`, 'i') } },
           { surveyNumber: targetSurvey, cropName: { $regex: new RegExp(`^${currentCrop.trim()}$`, 'i') } }
@@ -337,13 +342,15 @@ export const createLand = async (req, res) => {
       if (duplicateCrop) {
         return res.status(400).json({
           success: false,
-          message: `Crop "${currentCrop.trim()}" is already registered on Survey No. ${targetSurvey}. You can add other distinct crops to this parcel.`
+          message: `Crop "${currentCrop.trim()}" is already registered on Survey No. ${targetSurvey} for ${targetSeason} ${targetYear}. You can add other distinct crops to this parcel.`
         });
       }
 
-      // Check existing crops on this land parcel to compute currently allocated area
+      // Check existing crops on this land parcel for the same season & year to compute currently allocated area
       const parcelCrops = await CropRegistration.find({
         farmerId: profile._id,
+        season: targetSeason,
+        year: targetYear,
         $or: [
           { landId: existingLand._id },
           { surveyNumber: targetSurvey }
@@ -387,8 +394,8 @@ export const createLand = async (req, res) => {
         totalLandArea: totalParcelArea,
         areaUnit: existingLand.areaUnit || areaUnit || 'Acres',
         ownershipType: existingLand.ownershipType || ownershipType || 'Owned',
-        season: season || 'Kharif',
-        year: new Date().getFullYear(),
+        season: targetSeason,
+        year: targetYear,
         sowingDate: new Date(),
         irrigationType: 'Borewell',
         status: 'DRAFT',
@@ -443,8 +450,8 @@ export const createLand = async (req, res) => {
         totalLandArea: Number(totalArea) || 1,
         areaUnit: areaUnit || 'Acres',
         ownershipType: ownershipType || 'Owned',
-        season: season || 'Kharif',
-        year: new Date().getFullYear(),
+        season: targetSeason,
+        year: targetYear,
         sowingDate: new Date(),
         irrigationType: 'Borewell',
         status: 'DRAFT',
@@ -659,41 +666,58 @@ export const registerCrop = async (req, res) => {
     const cropList = Array.isArray(crops) && crops.length > 0
       ? crops
       : [{
-          cropName,
-          cropCategory,
-          cultivatedArea,
-          season,
-          year,
-          sowingDate,
-          harvestDate,
-          irrigationType,
-          fertilizersUsed,
-          pesticidesUsed,
-          expectedHarvest
-        }];
+        cropName,
+        cropCategory,
+        cultivatedArea,
+        season,
+        year,
+        sowingDate,
+        harvestDate,
+        irrigationType,
+        fertilizersUsed,
+        pesticidesUsed,
+        expectedHarvest
+      }];
 
     if (cropList.length === 0 || !cropList[0].cropName) {
       return res.status(400).json({ success: false, message: 'Please specify at least one crop entry' });
     }
 
-    const existingParcelCrops = await CropRegistration.find({
-      farmerId: profile._id,
-      $or: [
-        { landId: land._id },
-        { surveyNumber: land.surveyNumber }
-      ],
-      status: { $nin: ['REJECTED'] }
-    });
-    const alreadyAllocated = existingParcelCrops.reduce((sum, c) => sum + (Number(c.cultivatedArea) || 0), 0);
-    const newRequestedTotal = cropList.reduce((sum, item) => sum + (Number(item.cultivatedArea) || 0), 0);
+    const defaultYear = new Date().getFullYear();
     const totalParcelArea = land.totalArea || Number(totalLandArea) || 1;
-    const remainingAvailable = Math.max(0, totalParcelArea - alreadyAllocated);
+    const groupedRequests = new Map();
 
-    if (alreadyAllocated + newRequestedTotal > totalParcelArea + 0.001) {
-      return res.status(400).json({
-        success: false,
-        message: `Cannot allocate ${newRequestedTotal} Acres. This ${totalParcelArea}-Acre parcel already has ${alreadyAllocated.toFixed(1)} Acres allocated (${remainingAvailable.toFixed(1)} Acres available).`
+    for (const item of cropList) {
+      if (!item.cropName || !item.cultivatedArea) continue;
+      const itemSeason = item.season || 'Kharif';
+      const itemYear = Number(item.year) || defaultYear;
+      const key = `${itemSeason}::${itemYear}`;
+      if (!groupedRequests.has(key)) {
+        groupedRequests.set(key, { season: itemSeason, year: itemYear, requestedArea: 0 });
+      }
+      groupedRequests.get(key).requestedArea += Number(item.cultivatedArea) || 0;
+    }
+
+    for (const { season: targetSeason, year: targetYear, requestedArea } of groupedRequests.values()) {
+      const existingParcelCrops = await CropRegistration.find({
+        farmerId: profile._id,
+        season: targetSeason,
+        year: targetYear,
+        $or: [
+          { landId: land._id },
+          { surveyNumber: land.surveyNumber }
+        ],
+        status: { $nin: ['REJECTED'] }
       });
+      const alreadyAllocated = existingParcelCrops.reduce((sum, c) => sum + (Number(c.cultivatedArea) || 0), 0);
+      const remainingAvailable = Math.max(0, totalParcelArea - alreadyAllocated);
+
+      if (alreadyAllocated + requestedArea > totalParcelArea + 0.001) {
+        return res.status(400).json({
+          success: false,
+          message: `Cannot allocate ${requestedArea} Acres for ${targetSeason} ${targetYear}. This ${totalParcelArea}-Acre parcel already has ${alreadyAllocated.toFixed(1)} Acres allocated (${remainingAvailable.toFixed(1)} Acres available).`
+        });
+      }
     }
 
     const createdCrops = [];
@@ -773,6 +797,14 @@ export const updateCrop = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Farmer profile not found' });
     }
 
+    // Lock finalized rejected applications against any edits
+    if (crop.status === 'REJECTED') {
+      return res.status(400).json({
+        success: false,
+        message: 'Rejected applications cannot be edited.'
+      });
+    }
+
     const {
       cropName,
       cropCategory,
@@ -796,30 +828,109 @@ export const updateCrop = async (req, res) => {
       resubmitComment
     } = req.body;
 
+    // Lock verified registration fields; only post-harvest outcome fields may be updated
+    if (crop.status === 'VERIFIED') {
+      const LOCKED_VERIFIED_FIELDS = [
+        'cropName',
+        'cropCategory',
+        'surveyNumber',
+        'cultivatedArea',
+        'areaUnit',
+        'ownershipType',
+        'season',
+        'year',
+        'sowingDate',
+        'irrigationType',
+        'fertilizersUsed',
+        'pesticidesUsed',
+        'expectedHarvest'
+      ];
+
+      const NUMERIC_LOCKED_FIELDS = new Set(['cultivatedArea', 'year']);
+      const toIsoDate = (val) => {
+        if (!val) return '';
+        const d = new Date(val);
+        return isNaN(d.getTime()) ? String(val).trim() : d.toISOString().slice(0, 10);
+      };
+
+      const attemptedLockedFields = LOCKED_VERIFIED_FIELDS.filter((field) => {
+        if (req.body[field] === undefined) return false;
+        if (NUMERIC_LOCKED_FIELDS.has(field)) {
+          const incoming = Number(req.body[field]);
+          return isNaN(incoming) || incoming !== Number(crop[field]);
+        }
+        if (field === 'sowingDate') {
+          return toIsoDate(req.body[field]) !== toIsoDate(crop[field]);
+        }
+        return String(req.body[field] ?? '').trim() !== String(crop[field] ?? '').trim();
+      });
+
+      if (attemptedLockedFields.length > 0 || submit || resubmit) {
+        return res.status(400).json({
+          success: false,
+          message: attemptedLockedFields.length > 0
+            ? `Verified crop fields are locked and cannot be altered (${attemptedLockedFields.join(', ')}). Only post-harvest outcome fields (harvestDate, actualHarvest, priceSold) can be updated.`
+            : 'Verified crop applications cannot be resubmitted. Only post-harvest outcome fields (harvestDate, actualHarvest, priceSold) can be updated.'
+        });
+      }
+
+      if (harvestDate !== undefined) crop.harvestDate = harvestDate ? new Date(harvestDate) : null;
+      if (actualHarvest !== undefined) crop.actualHarvest = actualHarvest;
+      if (priceSold !== undefined) crop.priceSold = priceSold;
+
+      await CropRegistrationHistory.create({
+        registrationId: crop._id,
+        landId: crop.landId,
+        action: 'UPDATED',
+        comment: 'Post-harvest outcome details updated by farmer',
+        officerName: 'Farmer Self-Submission'
+      });
+
+      await crop.save();
+      await crop.populate('landId');
+
+      return res.status(200).json({
+        success: true,
+        message: 'Post-harvest crop details updated successfully!',
+        crop
+      });
+    }
+
     const isDraft = crop.status === 'DRAFT';
     const isReturned = crop.status === 'RETURNED_FOR_CORRECTION';
-    const isSubmitting = submit || resubmit;
+    const isLockedStatusByDeadline = ['SUBMITTED', 'UNDER_VERIFICATION', 'RETURNED_FOR_CORRECTION'].includes(crop.status);
+    const isSubmitting = Boolean(submit || resubmit);
 
-    if (isSubmitting) {
-      const farmerMandal = crop.mandal || profile.mandal || 'Penamaluru';
+    if (isLockedStatusByDeadline || isSubmitting) {
+      const linkedLand = crop.landId ? await Land.findById(crop.landId) : null;
+      const farmerMandal = crop.mandal || linkedLand?.mandal || profile.mandal || 'Penamaluru';
       const deadlineCheck = await checkMandalDeadline(farmerMandal);
       if (deadlineCheck.passed) {
         return res.status(400).json({
           success: false,
-          message: `The crop registration deadline for ${farmerMandal} closed on ${new Date(deadlineCheck.deadline.deadlineDate).toLocaleString()}. Resubmission is no longer accepted after the deadline.`
+          message: isSubmitting
+            ? `The crop registration deadline for ${farmerMandal} closed on ${new Date(deadlineCheck.deadline.deadlineDate).toLocaleString()}. Resubmission is no longer accepted after the deadline.`
+            : `The crop registration deadline for ${farmerMandal} closed on ${new Date(deadlineCheck.deadline.deadlineDate).toLocaleString()}. Editing is closed after the mandal deadline.`
         });
       }
     }
 
+    const newSeason = season !== undefined ? season : crop.season;
+    const newYear = (year !== undefined && !isNaN(Number(year))) ? Number(year) : crop.year;
+    const hasAreaUpdate = cultivatedArea !== undefined && !isNaN(Number(cultivatedArea));
+    const seasonOrYearChanged = newSeason !== crop.season || newYear !== crop.year;
+
     if (cropName !== undefined && cropName.trim()) crop.cropName = cropName.trim();
     if (cropCategory !== undefined) crop.cropCategory = cropCategory;
     if (surveyNumber !== undefined && surveyNumber.trim()) crop.surveyNumber = surveyNumber.trim();
-    if (cultivatedArea !== undefined && !isNaN(Number(cultivatedArea))) {
-      const newCultArea = Number(cultivatedArea);
+    if (hasAreaUpdate || seasonOrYearChanged) {
+      const newCultArea = hasAreaUpdate ? Number(cultivatedArea) : crop.cultivatedArea;
       const totalParcelArea = crop.totalLandArea || 1;
       const otherCrops = await CropRegistration.find({
         _id: { $ne: crop._id },
         farmerId: profile._id,
+        season: newSeason,
+        year: newYear,
         $or: [
           { landId: crop.landId },
           { surveyNumber: crop.surveyNumber }
@@ -831,10 +942,12 @@ export const updateCrop = async (req, res) => {
       if (newCultArea + otherAllocated > totalParcelArea + 0.001) {
         return res.status(400).json({
           success: false,
-          message: `Cannot allocate ${newCultArea} Acres. This ${totalParcelArea}-Acre parcel only has ${availableArea.toFixed(1)} Acres available (${otherAllocated.toFixed(1)} Acres already allocated to other crops).`
+          message: `Cannot allocate ${newCultArea} Acres for ${newSeason} ${newYear}. This ${totalParcelArea}-Acre parcel only has ${availableArea.toFixed(1)} Acres available (${otherAllocated.toFixed(1)} Acres already allocated to other crops).`
         });
       }
-      crop.cultivatedArea = newCultArea;
+      if (hasAreaUpdate) {
+        crop.cultivatedArea = newCultArea;
+      }
     }
     if (areaUnit !== undefined) crop.areaUnit = areaUnit;
     if (ownershipType !== undefined) crop.ownershipType = ownershipType;
@@ -1072,8 +1185,10 @@ export const submitMandalRegistration = async (req, res) => {
       { $set: { status: 'RESUBMITTED', resubmittedAt: now, farmerComment: 'Resubmitted with mandal application' } }
     );
 
-    profile.registrationStatus = 'UNDER_VERIFICATION';
-    await profile.save();
+    if (profile.registrationStatus !== 'VERIFIED') {
+      profile.registrationStatus = 'UNDER_VERIFICATION';
+      await profile.save();
+    }
 
     return res.status(200).json({
       success: true,
