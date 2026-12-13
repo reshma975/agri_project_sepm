@@ -862,160 +862,6 @@ export const getOfficerVerifications = async (req, res) => {
   }
 };
 
-// @desc    Get detailed crop application for officer review (Enhanced with Land + Issues)
-// @route   GET /api/officer/crops/:id
-// @access  Private (OFFICER)
-export const getCropApplicationDetails = async (req, res) => {
-  return getLandVerificationDetails(req, res);
-};
-
-// @desc    Get complete Farmer Dossier (Farmer Profile, Documents, Lands, all Crops) for Farmer-centric verification
-// @route   GET /api/officer/farmers/:id/dossier
-// @access  Private (OFFICER)
-export const getFarmerDossier = async (req, res) => {
-  try {
-    const rawId = req.params.id;
-    let profile = null;
-    if (mongoose.isValidObjectId(rawId)) {
-      profile = await FarmerProfile.findById(rawId).populate(
-        'userId',
-        'name email phone username avatar'
-      );
-    }
-    if (!profile) {
-      profile = await FarmerProfile.findOne({ farmerId: rawId }).populate(
-        'userId',
-        'name email phone username avatar'
-      );
-    }
-
-    if (!profile) {
-      return res.status(404).json({ success: false, message: 'Farmer profile not found' });
-    }
-
-    const lands = await Land.find({ farmerId: profile._id }).sort({ createdAt: -1 });
-    const crops = await CropRegistration.find({ farmerId: profile._id })
-      .populate('landId')
-      .sort({ createdAt: -1 });
-    const issues = await VerificationIssue.find({ farmerId: profile._id }).sort({ createdAt: -1 });
-
-    return res.status(200).json({
-      success: true,
-      profile,
-      lands,
-      crops,
-      issues,
-      documents: profile.documents
-    });
-  } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-// @desc    Verify crop registration (Delegates to Land Verification)
-// @route   PUT /api/officer/crops/:id/verify
-// @access  Private (OFFICER)
-export const verifyCrop = async (req, res) => {
-  return verifyLandParcel(req, res);
-};
-
-// @desc    Return crop registration for correction / resubmission (Delegates to Land Verification)
-// @route   PUT /api/officer/crops/:id/return
-// @access  Private (OFFICER)
-export const returnCropForCorrection = async (req, res) => {
-  return returnLandForCorrection(req, res);
-};
-
-// @desc    Reject crop registration (Delegates to Land Verification)
-// @route   PUT /api/officer/crops/:id/reject
-// @access  Private (OFFICER)
-export const rejectCrop = async (req, res) => {
-  return rejectLandParcel(req, res);
-};
-
-// @desc    Batch verify all pending crop applications for a farmer
-// @route   PUT /api/officer/farmers/:id/verify
-// @access  Private (OFFICER)
-export const verifyFarmerDossier = async (req, res) => {
-  try {
-    const rawId = req.params.id;
-    let farmer = null;
-    if (mongoose.isValidObjectId(rawId)) {
-      farmer = await FarmerProfile.findById(rawId);
-    }
-    if (!farmer) {
-      farmer = await FarmerProfile.findOne({ farmerId: rawId });
-    }
-
-    const targetFarmerId = farmer ? farmer._id : rawId;
-    const lands = await Land.find({ farmerId: targetFarmerId });
-
-    for (const land of lands) {
-      req.params.id = land._id.toString();
-      await verifyLandParcel(req, {
-        status: () => ({ json: () => {} })
-      });
-    }
-
-    if (farmer) {
-      farmer.registrationStatus = 'VERIFIED';
-      await farmer.save();
-    }
-
-    return res.status(200).json({
-      success: true,
-      message: `Successfully verified all land parcels and crops for this farmer`,
-      verifiedCount: lands.length
-    });
-  } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-// @desc    Batch return all pending crop applications for a farmer for correction / resubmission
-// @route   PUT /api/officer/farmers/:id/return
-// @access  Private (OFFICER)
-export const returnFarmerDossier = async (req, res) => {
-  try {
-    const rawId = req.params.id;
-    const { reason, issues } = req.body;
-    if (!reason && (!issues || issues.length === 0)) {
-      return res.status(400).json({ success: false, message: 'Please provide a reason/clarification for the farmer' });
-    }
-
-    let farmer = null;
-    if (mongoose.isValidObjectId(rawId)) {
-      farmer = await FarmerProfile.findById(rawId);
-    }
-    if (!farmer) {
-      farmer = await FarmerProfile.findOne({ farmerId: rawId });
-    }
-
-    const targetFarmerId = farmer ? farmer._id : rawId;
-    const lands = await Land.find({ farmerId: targetFarmerId });
-
-    for (const land of lands) {
-      req.params.id = land._id.toString();
-      await returnLandForCorrection(req, {
-        status: () => ({ json: () => {} })
-      });
-    }
-
-    if (farmer && farmer.registrationStatus !== 'VERIFIED') {
-      farmer.registrationStatus = 'RETURNED_FOR_CORRECTION';
-      await farmer.save();
-    }
-
-    return res.status(200).json({
-      success: true,
-      message: `Returned ${lands.length} land parcel(s) for correction & resubmission`,
-      returnedCount: lands.length
-    });
-  } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
-  }
-};
-
 // @desc    Get active registration deadline for officer's mandal
 // @route   GET /api/officer/deadline
 // @access  Private (OFFICER)
@@ -1081,7 +927,7 @@ export const setMandalDeadline = async (req, res) => {
   }
 };
 
-// @desc    Search farmers across user details, farmer IDs, land survey numbers, and crops
+// @desc    Search farmers within the officer's mandal by name, ID, survey number, village, or crop
 // @route   GET /api/officer/farmers/search
 // @access  Private (OFFICER)
 export const searchFarmers = async (req, res) => {
@@ -1089,82 +935,83 @@ export const searchFarmers = async (req, res) => {
     const officer = await OfficerProfile.findOne({ userId: req.user._id });
     const officerMandal = officer ? getOfficerMandal(officer) : 'Penamaluru';
 
-    const { query } = req.query;
-    if (!query) {
+    const q = (req.query.query || '').trim();
+    if (!q) {
       return res.status(200).json({ success: true, mandal: officerMandal, results: [] });
     }
 
-    const q = query.trim();
+    const escapedMandal = officerMandal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const mandalRegex = new RegExp(`^${escapedMandal}$`, 'i');
+    const searchRegex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const VISIBLE_CROP_STATUSES = [
+      'SUBMITTED',
+      'UNDER_VERIFICATION',
+      'VERIFIED',
+      'RETURNED_FOR_CORRECTION',
+      'REJECTED'
+    ];
 
-    // 1. Find users matching name, phone, email, or username
-    const users = await User.find({
-      $or: [
-        { name: { $regex: q, $options: 'i' } },
-        { phone: { $regex: q, $options: 'i' } },
-        { email: { $regex: q, $options: 'i' } },
-        { username: { $regex: q, $options: 'i' } }
-      ]
-    }).select('name email phone username avatar');
+    // 1. Fetch all submitted/reviewed lands & crops in this mandal in parallel
+    const [mandalLands, mandalCrops] = await Promise.all([
+      Land.find({
+        mandal: mandalRegex,
+        overallVerificationStatus: { $ne: 'DRAFT' }
+      }).sort({ createdAt: -1 }),
+      CropRegistration.find({
+        mandal: mandalRegex,
+        status: { $in: VISIBLE_CROP_STATUSES }
+      }).sort({ createdAt: -1 })
+    ]);
 
-    const userIds = users.map((u) => u._id);
+    // 2. Collect unique farmer IDs active in this mandal
+    const activeFarmerIds = [
+      ...new Set([
+        ...mandalLands.map((l) => l.farmerId?.toString()),
+        ...mandalCrops.map((c) => c.farmerId?.toString())
+      ].filter(Boolean))
+    ];
 
-    // 2. Find lands matching query
-    const matchingLands = await Land.find({
-      $or: [
-        { surveyNumber: { $regex: q, $options: 'i' } },
-        { village: { $regex: q, $options: 'i' } },
-        { mandal: { $regex: q, $options: 'i' } },
-        { landId: { $regex: q, $options: 'i' } }
-      ]
-    });
-    const landFarmerIds = matchingLands.map((l) => l.farmerId);
-
-    // 3. Find crops matching query
-    const matchingCrops = await CropRegistration.find({
-      $or: [
-        { cropName: { $regex: q, $options: 'i' } },
-        { registrationId: { $regex: q, $options: 'i' } },
-        { surveyNumber: { $regex: q, $options: 'i' } }
-      ]
-    });
-    const cropFarmerIds = matchingCrops.map((c) => c.farmerId);
-
-    // 4. Find candidate profiles
-    const candidateProfiles = await FarmerProfile.find({
-      $or: [
-        { farmerId: { $regex: q, $options: 'i' } },
-        { village: { $regex: q, $options: 'i' } },
-        { mandal: { $regex: q, $options: 'i' } },
-        { userId: { $in: userIds } },
-        { _id: { $in: [...landFarmerIds, ...cropFarmerIds] } }
-      ]
-    }).populate('userId', 'name email phone username avatar');
-
-    // Link user matches
-    for (const u of users) {
-      if (!candidateProfiles.some((p) => p.userId?._id?.toString() === u._id.toString())) {
-        let p = await FarmerProfile.findOne({ userId: u._id }).populate('userId', 'name email phone username avatar');
-        if (!p) {
-          p = await FarmerProfile.create({
-            userId: u._id,
-            farmerId: `FMR${Math.floor(100000 + Math.random() * 900000)}`,
-            village: 'Kankipadu',
-            mandal: 'Penamaluru',
-            district: 'Vijayawada',
-            state: 'Andhra Pradesh'
-          });
-          p = await FarmerProfile.findById(p._id).populate('userId', 'name email phone username avatar');
-        }
-        if (p) candidateProfiles.push(p);
-      }
+    if (activeFarmerIds.length === 0) {
+      return res.status(200).json({ success: true, mandal: officerMandal, count: 0, results: [] });
     }
 
-    // 5. Aggregate land and crop counts
-    const results = await Promise.all(
-      candidateProfiles.map(async (profile) => {
-        const farmerIdMatch = { $or: [{ farmerId: profile._id }, { farmerId: profile.userId?._id }] };
-        const lands = await Land.find(farmerIdMatch).sort({ createdAt: -1 });
-        const crops = await CropRegistration.find(farmerIdMatch).sort({ createdAt: -1 });
+    // 3. Load only farmers who actually have submitted records in this mandal
+    const farmers = await FarmerProfile.find({
+      _id: { $in: activeFarmerIds }
+    }).populate('userId', 'name email phone username avatar');
+
+    // 4. Group mandal lands & crops by farmerId in memory
+    const landsByFarmer = {};
+    for (const land of mandalLands) {
+      const fId = land.farmerId?.toString();
+      if (fId) (landsByFarmer[fId] ||= []).push(land);
+    }
+
+    const cropsByFarmer = {};
+    for (const crop of mandalCrops) {
+      const fId = crop.farmerId?.toString();
+      if (fId) (cropsByFarmer[fId] ||= []).push(crop);
+    }
+
+    // 5. Match against user details, farmerId, village, surveyNumber, landId, or cropName
+    const results = farmers
+      .map((profile) => {
+        const fId = profile._id.toString();
+        const lands = landsByFarmer[fId] || [];
+        const crops = cropsByFarmer[fId] || [];
+        const user = profile.userId || {};
+
+        const isMatch =
+          searchRegex.test(user.name || '') ||
+          searchRegex.test(user.phone || '') ||
+          searchRegex.test(user.email || '') ||
+          searchRegex.test(user.username || '') ||
+          searchRegex.test(profile.farmerId || '') ||
+          searchRegex.test(profile.village || '') ||
+          lands.some((l) => searchRegex.test(l.surveyNumber || '') || searchRegex.test(l.landId || '') || searchRegex.test(l.village || '')) ||
+          crops.some((c) => searchRegex.test(c.cropName || '') || searchRegex.test(c.registrationId || '') || searchRegex.test(c.surveyNumber || ''));
+
+        if (!isMatch) return null;
 
         return {
           profile,
@@ -1175,73 +1022,13 @@ export const searchFarmers = async (req, res) => {
           pendingCrops: crops.filter((c) => ['SUBMITTED', 'UNDER_VERIFICATION'].includes(c.status)).length
         };
       })
-    );
+      .filter(Boolean);
 
     return res.status(200).json({
       success: true,
       mandal: officerMandal,
       count: results.length,
       results
-    });
-  } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-// @desc    Export verified crops report data filtered by officer's mandal
-// @route   GET /api/officer/export
-// @access  Private (OFFICER)
-export const exportVerifiedReport = async (req, res) => {
-  try {
-    const officer = await OfficerProfile.findOne({ userId: req.user._id });
-    const mandalLands = await Land.find({
-      mandal: new RegExp(`^${officerMandal.trim()}$`, 'i')
-    });
-    const mandalLandIds = mandalLands.map((l) => l._id);
-
-    const { year } = req.query;
-    const query = {
-      status: 'VERIFIED',
-      $or: [
-        { landId: { $in: mandalLandIds } },
-        { mandal: new RegExp(`^${officerMandal.trim()}$`, 'i') }
-      ]
-    };
-
-    if (year && year !== 'All') {
-      query.year = Number(year);
-    }
-
-    const verified = await CropRegistration.find(query)
-      .populate({
-        path: 'farmerId',
-        populate: { path: 'userId', select: 'name phone email' }
-      })
-      .populate('landId');
-
-    const csvData = verified.map((v) => ({
-      registrationId: v.registrationId,
-      farmerId: v.farmerId?.farmerId,
-      farmerName: v.farmerId?.userId?.name,
-      contact: v.farmerId?.userId?.phone,
-      village: v.farmerId?.village,
-      mandal: v.farmerId?.mandal || officerMandal,
-      district: v.farmerId?.district,
-      surveyNumber: v.surveyNumber,
-      cropName: v.cropName,
-      season: v.season,
-      year: v.year,
-      cultivatedArea: `${v.cultivatedArea} ${v.areaUnit}`,
-      irrigation: v.irrigationType,
-      status: v.status,
-      verifiedDate: v.reviewedAt ? new Date(v.reviewedAt).toLocaleDateString() : ''
-    }));
-
-    return res.status(200).json({
-      success: true,
-      mandal: officerMandal,
-      count: csvData.length,
-      data: csvData
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });

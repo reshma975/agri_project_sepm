@@ -3,7 +3,6 @@ import { Link, useNavigate } from 'react-router-dom';
 import apiClient from '../../api/apiClient';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import StatusBadge from '../../components/common/StatusBadge';
-import ExportModal from '../../components/officer/ExportModal';
 import Modal from '../../components/common/Modal';
 import { formatDate } from '../../utils/helpers';
 import {
@@ -11,7 +10,6 @@ import {
   CheckCircle2,
   Calendar,
   Search,
-  Download,
   Filter,
   ArrowLeft,
   ArrowRight,
@@ -33,7 +31,6 @@ export default function VerifiedArchivePage() {
   const [loading, setLoading] = useState(true);
   const [selectedYear, setSelectedYear] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
-  const [exportModalOpen, setExportModalOpen] = useState(false);
   const [docsModalData, setDocsModalData] = useState(null);
   const [previewDoc, setPreviewDoc] = useState(null);
   const navigate = useNavigate();
@@ -129,15 +126,6 @@ export default function VerifiedArchivePage() {
             Audit history of all verified land parcels and certified crop records across your jurisdiction.
           </p>
         </div>
-
-        <button
-          type="button"
-          onClick={() => setExportModalOpen(true)}
-          className="px-4 py-2 bg-gradient-to-r from-teal-400 to-emerald-400 hover:from-teal-300 hover:to-emerald-300 text-slate-950 text-xs font-black rounded-xl shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
-        >
-          <Download className="w-3.5 h-3.5 text-slate-950" />
-          <span>Export CSV / Print</span>
-        </button>
       </div>
 
       {/* Filters Bar */}
@@ -518,12 +506,6 @@ export default function VerifiedArchivePage() {
           </div>
         </Modal>
       )}
-
-      {/* Export Modal */}
-      <ExportModal
-        isOpen={exportModalOpen}
-        onClose={() => setExportModalOpen(false)}
-      />
     </div>
   );
 }

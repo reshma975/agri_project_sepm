@@ -6,7 +6,6 @@ import VerificationQueueItem from '../../components/officer/VerificationQueueIte
 import FarmerVerificationCard from '../../components/officer/FarmerVerificationCard';
 import DeadlineManagerModal from '../../components/officer/DeadlineManagerModal';
 import ReviewActionModal from '../../components/officer/ReviewActionModal';
-import ExportModal from '../../components/officer/ExportModal';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
 import EmptyState from '../../components/common/EmptyState';
 import Modal from '../../components/common/Modal';
@@ -50,7 +49,6 @@ export default function OfficerDashboard() {
   const [deadlineModalOpen, setDeadlineModalOpen] = useState(false);
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
   const [selectedParcel, setSelectedParcel] = useState(null);
-  const [exportModalOpen, setExportModalOpen] = useState(false);
 
   // Document Preview Modal
   const [previewDoc, setPreviewDoc] = useState(null);
@@ -147,15 +145,6 @@ export default function OfficerDashboard() {
             <Search className="w-4 h-4 text-teal-400" />
             <span>Search {mandal} Farmers</span>
           </Link>
-
-          <button
-            type="button"
-            onClick={() => setExportModalOpen(true)}
-            className="px-4 py-2.5 btn-glow-primary text-slate-950 text-xs sm:text-sm font-black rounded-2xl shadow-md transition-all flex items-center gap-2 cursor-pointer"
-          >
-            <Download className="w-4 h-4 text-slate-950" />
-            <span>Export Verified Report</span>
-          </button>
         </div>
       </div>
 
@@ -542,13 +531,6 @@ export default function OfficerDashboard() {
           onActionComplete={handleParcelActionComplete}
         />
       )}
-
-      {/* Export Report Modal */}
-      <ExportModal
-        isOpen={exportModalOpen}
-        onClose={() => setExportModalOpen(false)}
-        mandal={mandal}
-      />
 
       {/* Document Viewer Modal */}
       {previewDoc && (
