@@ -16,6 +16,7 @@ import { ShopInventory } from '../models/ShopInventory.js';
 import { Review } from '../models/Review.js';
 import { GovernmentUpdate } from '../models/GovernmentUpdate.js';
 import { RegistrationDeadline } from '../models/RegistrationDeadline.js';
+import { VerificationIssue } from '../models/VerificationIssue.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,6 +24,11 @@ dotenv.config({ path: path.join(__dirname, '../.env') });
 
 const clearDatabase = async () => {
   try {
+    if (process.env.NODE_ENV === 'production') {
+      console.error('❌ Refusing to run clearDatabase in production.');
+      process.exit(1);
+    }
+
     const mongoUri = (process.env.MONGODB_URI || '').trim();
     if (!mongoUri) {
       console.error('❌ MONGODB_URI not found in server/.env');
@@ -52,6 +58,7 @@ const clearDatabase = async () => {
       Review.deleteMany({}),
       GovernmentUpdate.deleteMany({}),
       RegistrationDeadline.deleteMany({}),
+      VerificationIssue.deleteMany({}),
     ]);
 
     console.log('✅ MongoDB Atlas database successfully emptied:');
@@ -68,6 +75,7 @@ const clearDatabase = async () => {
     console.log(` - Reviews deleted: ${results[10].deletedCount}`);
     console.log(` - Govt Updates deleted: ${results[11].deletedCount}`);
     console.log(` - Deadlines deleted: ${results[12].deletedCount}`);
+    console.log(` - Verification Issues deleted: ${results[13].deletedCount}`);
 
     console.log('\n🌟 Clean slate ready! All data in MongoDB Atlas has been cleared.');
     await mongoose.connection.close();

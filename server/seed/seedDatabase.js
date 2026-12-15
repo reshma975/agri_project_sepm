@@ -12,6 +12,7 @@ import { ShopInventory } from '../models/ShopInventory.js';
 import { Review } from '../models/Review.js';
 import { GovernmentUpdate } from '../models/GovernmentUpdate.js';
 import { RegistrationDeadline } from '../models/RegistrationDeadline.js';
+import { VerificationIssue } from '../models/VerificationIssue.js';
 
 // SVG Sample Base64 Document Templates for instant visual verification inspection
 const sampleAadhaarData = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="600" height="380" viewBox="0 0 600 380" style="background:#ffffff;border-radius:12px;font-family:Arial,sans-serif;"><rect width="600" height="380" rx="12" fill="#fff" stroke="#ff9933" stroke-width="6"/><rect width="600" height="50" fill="#ff9933"/><text x="300" y="32" fill="#ffffff" font-size="18" font-weight="bold" text-anchor="middle">GOVERNMENT OF INDIA • UNIQUE IDENTIFICATION AUTHORITY</text><circle cx="300" cy="40" r="8" fill="#000088"/><rect x="35" y="80" width="120" height="150" fill="#e2e8f0" rx="8" stroke="#94a3b8" stroke-width="2"/><text x="95" y="165" font-size="36" text-anchor="middle">👨‍🌾</text><text x="180" y="105" font-size="13" font-weight="bold" fill="#64748b">Name / పేరు:</text><text x="180" y="128" font-size="18" font-weight="bold" fill="#0f172a">RAMESH PATEL</text><text x="180" y="155" font-size="13" font-weight="bold" fill="#64748b">Date of Birth / పుట్టిన తేదీ:</text><text x="180" y="175" font-size="15" font-weight="bold" fill="#1e293b">14/06/1982</text><text x="180" y="202" font-size="13" font-weight="bold" fill="#64748b">Gender / లింగం:</text><text x="180" y="222" font-size="15" font-weight="bold" fill="#1e293b">MALE / పురుషుడు</text><text x="35" y="270" font-size="13" font-weight="bold" fill="#64748b">Address / చిరునామా:</text><text x="35" y="290" font-size="13" fill="#334155">Plot 42, Main Road, Kankipadu Village, Penamaluru Mandal, Krishna Dist, AP - 521151</text><rect x="25" y="315" width="550" height="50" fill="#138808" rx="8"/><text x="300" y="348" fill="#ffffff" font-size="22" font-weight="bold" letter-spacing="4" text-anchor="middle">XXXX XXXX 4921</text></svg>`;
@@ -51,6 +52,7 @@ export const seedDatabase = async (force = false) => {
       Review.deleteMany({}),
       GovernmentUpdate.deleteMany({}),
       RegistrationDeadline.deleteMany({}),
+      VerificationIssue.deleteMany({}),
     ]);
 
     const salt = await bcrypt.genSalt(10);
